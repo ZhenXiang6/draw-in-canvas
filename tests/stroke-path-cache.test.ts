@@ -22,6 +22,8 @@ const SETTINGS: DrawInCanvasSettings = {
 	strokeTaperEnd: 0,
 	usePenCursorFallback: false,
 	allowTinyCanvasElements: false,
+	stylusOnlyDrawing: true,
+	eraserSize: 20,
 };
 
 const HANDWRITING = {

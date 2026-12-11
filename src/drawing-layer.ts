@@ -119,6 +119,20 @@ import {
 	getCanvasStrokeHandwritingForScreenPixels,
 	getCanvasStrokeWidthForScreenPixels,
 } from "./stroke-width.ts";
+import {
+	type DrawingTool,
+	canPointerDraw,
+	isDrawingPointerDown,
+	resolveDrawingTool,
+	samplePointsAlongSegment,
+} from "./pointer-input";
+
+interface EraseState {
+	pointerId: number;
+	lastPoint: StrokePoint;
+	originalIndexById: Map<string, number>;
+	erased: Array<{stroke: CanvasStroke; index: number}>;
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
@@ -514,6 +528,9 @@ export class DrawingLayer {
 	private toolbarGroupEl: HTMLElement | null = null;
 	private toolbarButtonEl: HTMLElement | null = null;
 	private selectButtonEl: HTMLElement | null = null;
+	private eraserButtonEl: HTMLElement | null = null;
+	private activeTool: DrawingTool = "pen";
+	private eraseState: EraseState | null = null;
 	private toolbarControlsEl: HTMLElement | null = null;
 	private toolbarControlsOriginalZIndex: string | null = null;
 	private colorPaletteEl: HTMLElement | null = null;
@@ -541,6 +558,7 @@ export class DrawingLayer {
 	private pendingPenCursorPosition: PenCursorPosition | null = null;
 	private penCursorFrameId: number | null = null;
 	private penCursorAppearanceKey = "";
+	private penCursorTool: DrawingTool = "pen";
 	private undoButtonEl: HTMLElement | null = null;
 	private redoButtonEl: HTMLElement | null = null;
 	private activeStroke: CanvasStroke | null = null;
@@ -709,8 +727,34 @@ export class DrawingLayer {
 		this.syncToolbarButton();
 	}
 
+	/** Eraser on → switch to it (enabling drawing mode if needed); eraser already on → back to the pen. */
+	toggleEraser(): void {
+		if (this.isDrawingEnabled() && this.activeTool === "eraser") {
+			this.setActiveTool("pen");
+			return;
+		}
+
+		this.setActiveTool("eraser");
+		this.enableDrawingMode();
+	}
+
+	private setActiveTool(tool: DrawingTool): void {
+		if (this.activeTool === tool) {
+			this.syncToolbarButton();
+			return;
+		}
+
+		this.finishActiveStroke();
+		this.finishErase();
+		this.activeTool = tool;
+		this.captureEl?.classList.toggle("is-eraser", tool === "eraser");
+		this.penCursorAppearanceKey = "";
+		this.syncToolbarButton();
+	}
+
 	disableDrawingMode(): void {
 		this.finishActiveStroke();
+		this.finishErase();
 		this.removePenCursor();
 
 		for (const dispose of this.captureDisposers.splice(0)) {
@@ -829,6 +873,7 @@ export class DrawingLayer {
 
 		const captureEl = activeDocument.createElement("div");
 		captureEl.classList.add("draw-in-canvas-capture-layer");
+		captureEl.classList.toggle("is-eraser", this.activeTool === "eraser");
 		captureEl.tabIndex = 0;
 
 		captureParentEl.appendChild(captureEl);
@@ -842,6 +887,8 @@ export class DrawingLayer {
 			this.addListener(captureEl, "pointercancel", this.handlePointerUp),
 			this.addListener(captureEl, "pointerleave", this.handlePointerLeave),
 			this.addListener(captureEl, "keydown", this.handleKeyDown),
+			this.addListener(captureEl, "touchstart", this.handleCaptureTouch, {passive: false}),
+			this.addListener(captureEl, "touchmove", this.handleCaptureTouch, {passive: false}),
 			this.addListener(window, "blur", this.handleCaptureWindowBlur),
 		);
 
@@ -920,13 +967,24 @@ export class DrawingLayer {
 		buttonEl.tabIndex = 0;
 		setIcon(buttonEl, "pencil");
 
-		groupEl.append(selectButtonEl, buttonEl);
+		const eraserButtonEl = activeDocument.createElement("div");
+		eraserButtonEl.classList.add("canvas-control-item", "draw-in-canvas-control-item", "draw-in-canvas-eraser-control-item");
+		eraserButtonEl.setAttribute("aria-label", "Eraser");
+		eraserButtonEl.setAttribute("data-tooltip-position", "left");
+		eraserButtonEl.setAttribute("role", "button");
+		eraserButtonEl.tabIndex = 0;
+		setIcon(eraserButtonEl, "eraser");
+
+		groupEl.append(selectButtonEl, buttonEl, eraserButtonEl);
 		controlsEl.insertBefore(groupEl, getZoomControlGroup(controlsEl));
 
 		this.toolbarGroupEl = groupEl;
 		this.selectButtonEl = selectButtonEl;
 		this.toolbarButtonEl = buttonEl;
+		this.eraserButtonEl = eraserButtonEl;
 		this.toolbarDisposers.push(
+			this.addListener(eraserButtonEl, "pointerdown", this.handleEraserToolbarPointerDown),
+			this.addListener(eraserButtonEl, "keydown", this.handleEraserToolbarKeyDown),
 			this.addListener(selectButtonEl, "pointerdown", this.handleSelectToolbarPointerDown),
 			this.addListener(selectButtonEl, "keydown", this.handleSelectToolbarKeyDown),
 			this.addListener(buttonEl, "pointerdown", this.handleToolbarPointerDown),
@@ -950,6 +1008,7 @@ export class DrawingLayer {
 		this.toolbarGroupEl = null;
 		this.toolbarButtonEl = null;
 		this.selectButtonEl = null;
+		this.eraserButtonEl = null;
 	}
 
 	private ensureToolbarControlsAboveCaptureLayer(controlsEl: HTMLElement): void {
@@ -985,10 +1044,14 @@ export class DrawingLayer {
 		}
 
 		const isEnabled = this.isDrawingEnabled();
+		const isPenActive = isEnabled && this.activeTool === "pen";
+		const isEraserActive = isEnabled && this.activeTool === "eraser";
 		this.selectButtonEl?.classList.toggle("is-active", !isEnabled);
 		this.selectButtonEl?.setAttribute("aria-pressed", (!isEnabled).toString());
-		this.toolbarButtonEl.classList.toggle("is-active", isEnabled);
-		this.toolbarButtonEl.setAttribute("aria-pressed", isEnabled.toString());
+		this.toolbarButtonEl.classList.toggle("is-active", isPenActive);
+		this.toolbarButtonEl.setAttribute("aria-pressed", isPenActive.toString());
+		this.eraserButtonEl?.classList.toggle("is-active", isEraserActive);
+		this.eraserButtonEl?.setAttribute("aria-pressed", isEraserActive.toString());
 		this.toolbarButtonEl.setCssProps({"--draw-in-canvas-current-color": this.settings.strokeColor});
 		this.syncColorPaletteExpandedState();
 		this.syncStrokeSettingsPaletteExpandedState();
@@ -4853,7 +4916,22 @@ private hasPendingRasterTileWork(): boolean {
 	}
 
 	private readonly handlePointerDown = (event: PointerEvent): void => {
-		if (event.button !== 0 || !this.captureEl) {
+		if (!this.captureEl) {
+			return;
+		}
+
+		if (!canPointerDraw(event, this.settings.stylusOnlyDrawing)) {
+			if (this.hasActiveDrawingGesture()) {
+				// A palm or finger landing mid-stroke must not pan the canvas under the pen.
+				event.preventDefault();
+				event.stopPropagation();
+			}
+
+			// Otherwise let the finger through to the native canvas so it pans and pinch-zooms.
+			return;
+		}
+
+		if (!isDrawingPointerDown(event) || this.hasActiveDrawingGesture()) {
 			return;
 		}
 
@@ -4862,7 +4940,8 @@ private hasPendingRasterTileWork(): boolean {
 			return;
 		}
 
-		this.showPenCursorFromEvent(event);
+		const tool = resolveDrawingTool(this.activeTool, event);
+		this.showPenCursorFromEvent(event, tool);
 		this.mountRenderLayer();
 
 		const point = this.clientPointToCanvasPoint(event);
@@ -4874,6 +4953,11 @@ private hasPendingRasterTileWork(): boolean {
 		event.preventDefault();
 		event.stopPropagation();
 		trySetPointerCapture(this.captureEl, event.pointerId);
+
+		if (tool === "eraser") {
+			this.startErase(event.pointerId, point);
+			return;
+		}
 
 		const screenScale = this.getCanvasScreenScale();
 		const stroke: CanvasStroke = {
@@ -4906,6 +4990,26 @@ private hasPendingRasterTileWork(): boolean {
 	};
 
 	private readonly handlePointerMove = (event: PointerEvent): void => {
+		if (this.eraseState) {
+			if (event.pointerId === this.eraseState.pointerId) {
+				this.showPenCursorFromEvent(event, "eraser");
+				event.preventDefault();
+				event.stopPropagation();
+				this.eraseAlongPointerEvent(event);
+			} else if (!canPointerDraw(event, this.settings.stylusOnlyDrawing)) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+
+			return;
+		}
+
+		if (this.activeStroke && event.pointerId !== this.activeStrokePointerId && !canPointerDraw(event, this.settings.stylusOnlyDrawing)) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+
 		this.showPenCursorFromEvent(event);
 
 		if (!this.activeStroke || !this.activeStrokeGroupEl || event.pointerId !== this.activeStrokePointerId) {
@@ -4922,6 +5026,23 @@ private hasPendingRasterTileWork(): boolean {
 	};
 
 	private readonly handlePointerUp = (event: PointerEvent): void => {
+		if (this.eraseState && event.pointerId === this.eraseState.pointerId) {
+			if (event.type !== "pointercancel") {
+				this.eraseAlongPointerEvent(event);
+			}
+
+			event.preventDefault();
+			event.stopPropagation();
+
+			if (this.captureEl?.hasPointerCapture(event.pointerId)) {
+				this.captureEl.releasePointerCapture(event.pointerId);
+			}
+
+			this.finishErase();
+			this.updatePenCursorAfterPointerEnd(event);
+			return;
+		}
+
 		if (!this.activeStroke || event.pointerId !== this.activeStrokePointerId) {
 			if (event.type === "pointercancel") {
 				this.hidePenCursor();
@@ -4952,20 +5073,154 @@ private hasPendingRasterTileWork(): boolean {
 			return;
 		}
 
+		if (this.eraseState && event.pointerId === this.eraseState.pointerId) {
+			return;
+		}
+
 		this.hidePenCursor();
 	};
+
+	/** Swallow touch events (palm, resting fingers) while the pen is drawing or erasing. */
+	private readonly handleCaptureTouch = (event: TouchEvent): void => {
+		if (!this.hasActiveDrawingGesture()) {
+			return;
+		}
+
+		if (event.cancelable) {
+			event.preventDefault();
+		}
+
+		event.stopPropagation();
+	};
+
+	private hasActiveDrawingGesture(): boolean {
+		return this.activeStroke !== null || this.eraseState !== null;
+	}
+
+	private startErase(pointerId: number, point: StrokePoint): void {
+		const originalIndexById = new Map<string, number>();
+		this.drawingData.strokes.forEach((stroke, index) => originalIndexById.set(stroke.id, index));
+		this.eraseState = {pointerId, lastPoint: point, originalIndexById, erased: []};
+		this.eraseAtPoints([point]);
+	}
+
+	private eraseAlongPointerEvent(event: PointerEvent): void {
+		const state = this.eraseState;
+		const toCanvasPoint = this.createCanvasPointMapper();
+
+		if (!state || !toCanvasPoint) {
+			return;
+		}
+
+		const step = Math.max(this.getEraserCanvasRadius() / 2, Number.EPSILON);
+		const points: StrokePoint[] = [];
+
+		for (const pointerEvent of getCoalescedPointerEvents(event)) {
+			const point = toCanvasPoint(pointerEvent);
+			points.push(...samplePointsAlongSegment(state.lastPoint, point, step));
+			state.lastPoint = point;
+		}
+
+		this.eraseAtPoints(points);
+	}
+
+	private getEraserCanvasRadius(): number {
+		return this.getCanvasUnitsForScreenPixels(this.settings.eraserSize) / 2;
+	}
+
+	/** Removes every whole stroke the eraser circle touches at any of the given points. */
+	private eraseAtPoints(points: readonly StrokePoint[]): void {
+		const state = this.eraseState;
+
+		if (!state || points.length === 0) {
+			return;
+		}
+
+		const radius = this.getEraserCanvasRadius();
+		const hitStrokeIds = new Set<string>();
+
+		for (const point of points) {
+			const candidateStrokeIds = this.strokeSpatialIndex.queryBounds(getPointSpatialQueryBounds(point, radius), "descending");
+
+			for (const strokeId of candidateStrokeIds) {
+				if (hitStrokeIds.has(strokeId)) {
+					continue;
+				}
+
+				const stroke = this.findStroke(strokeId);
+
+				if (!stroke) {
+					continue;
+				}
+
+				const hitThreshold = stroke.width / 2 + radius;
+				const bounds = this.getStrokeBounds(stroke);
+
+				if (!bounds || !isPointNearBounds(point, bounds, hitThreshold)) {
+					continue;
+				}
+
+				if (distanceToPolyline(point, stroke.points, hitThreshold) <= hitThreshold) {
+					hitStrokeIds.add(strokeId);
+				}
+			}
+		}
+
+		if (hitStrokeIds.size === 0) {
+			return;
+		}
+
+		for (const strokeId of hitStrokeIds) {
+			const stroke = this.findStroke(strokeId);
+
+			if (stroke) {
+				state.erased.push({
+					stroke: cloneStroke(stroke),
+					index: state.originalIndexById.get(strokeId) ?? this.drawingData.strokes.length,
+				});
+			}
+		}
+
+		this.removeStrokes([...hitStrokeIds]);
+		this.renderVisibleStrokeElements();
+	}
+
+	/** Ends an eraser gesture and records everything it removed as one undoable step. */
+	private finishErase(): void {
+		const state = this.eraseState;
+
+		if (!state) {
+			return;
+		}
+
+		this.eraseState = null;
+
+		if (state.erased.length === 0) {
+			return;
+		}
+
+		const entries = [...state.erased].sort((left, right) => left.index - right.index);
+		this.pushHistory({
+			type: "delete-strokes",
+			strokes: entries.map(({stroke}) => stroke),
+			indices: entries.map(({index}) => index),
+		});
+		this.hasPendingSave = true;
+		this.scheduleSave();
+	}
 
 	private readonly handleCaptureWindowBlur = (): void => {
 		this.hidePenCursor();
 	};
 
-	private showPenCursorFromEvent(event: PointerEvent): void {
+	private showPenCursorFromEvent(event: PointerEvent, tool: DrawingTool = resolveDrawingTool(this.activeTool, event)): void {
 		if (!this.settings.usePenCursorFallback || !isPenPointerEvent(event) || !this.captureEl || this.isSpaceKeyPressed) {
 			this.hidePenCursor();
 			return;
 		}
 
 		const cursorEl = this.ensurePenCursorEl();
+		this.penCursorTool = tool;
 		cursorEl.classList.add("is-visible");
 		this.captureEl.classList.add("is-pen-cursor-active");
 		this.pendingPenCursorPosition = {x: event.clientX, y: event.clientY};
@@ -5022,9 +5277,12 @@ private hasPendingRasterTileWork(): boolean {
 	}
 
 	private syncPenCursorAppearance(cursorEl: HTMLElement): void {
-		const color = this.settings.strokeColor;
-		const size = `${this.getPenCursorDiameter()}px`;
+		const isEraser = this.penCursorTool === "eraser";
+		const color = isEraser ? "var(--text-muted)" : this.settings.strokeColor;
+		const diameter = isEraser ? Math.round(Math.min(96, Math.max(4, this.settings.eraserSize))) : this.getPenCursorDiameter();
+		const size = `${diameter}px`;
 		const appearanceKey = `${color}|${size}`;
+		cursorEl.classList.toggle("is-eraser", isEraser);
 
 		if (appearanceKey === this.penCursorAppearanceKey) {
 			return;
@@ -5358,8 +5616,42 @@ private hasPendingRasterTileWork(): boolean {
 
 		if (shouldToggleDrawingMode) {
 			this.closeBrushPopovers();
-			this.requestToggleDrawingMode();
+			this.activatePenFromToolbar();
 		}
+	};
+
+	/** Pencil button: from the eraser it switches back to the pen; otherwise it toggles drawing mode. */
+	private activatePenFromToolbar(): void {
+		if (this.isDrawingEnabled() && this.activeTool === "eraser") {
+			this.setActiveTool("pen");
+			return;
+		}
+
+		this.requestToggleDrawingMode();
+	}
+
+	private readonly handleEraserToolbarPointerDown = (event: PointerEvent): void => {
+		if (event.button !== 0 || !this.eraserButtonEl) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		this.eraserButtonEl.focus({preventScroll: true});
+		this.closeBrushPopovers();
+		this.clearToolbarPressState();
+		this.toggleEraser();
+	};
+
+	private readonly handleEraserToolbarKeyDown = (event: KeyboardEvent): void => {
+		if (!isActivationKey(event)) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		this.closeBrushPopovers();
+		this.toggleEraser();
 	};
 
 	private readonly handleToolbarPointerCancel = (event: PointerEvent): void => {
@@ -5390,7 +5682,7 @@ private hasPendingRasterTileWork(): boolean {
 		event.preventDefault();
 		event.stopPropagation();
 		this.closeBrushPopovers();
-		this.requestToggleDrawingMode();
+		this.activatePenFromToolbar();
 	};
 
 	private readonly handleColorSwatchPointerDown = (event: PointerEvent): void => {

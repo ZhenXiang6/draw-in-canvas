@@ -2,6 +2,9 @@ import {App, PluginSettingTab, Setting} from "obsidian";
 import type DrawInCanvasPlugin from "./main";
 import {
 	DEFAULT_SETTINGS,
+	ERASER_SIZE_MAX,
+	ERASER_SIZE_MIN,
+	ERASER_SIZE_STEP,
 	STROKE_HARDNESS_MAX,
 	STROKE_HARDNESS_MIN,
 	STROKE_HARDNESS_STEP,
@@ -11,6 +14,7 @@ import {
 	STROKE_WIDTH_MAX,
 	STROKE_WIDTH_MIN,
 	STROKE_WIDTH_STEP,
+	normalizeEraserSize,
 	normalizeStrokeHardness,
 	normalizeStrokeOpacity,
 	normalizeStrokeWidth,
@@ -96,6 +100,30 @@ export class DrawInCanvasSettingTab extends PluginSettingTab {
 				.setValue(this.plugin.settings.usePenCursorFallback)
 				.onChange((value) => {
 					this.plugin.setPenCursorFallback(value);
+				}));
+
+		new Setting(containerEl)
+			.setName("Stylus-only drawing")
+			.setDesc("Only a stylus (such as a tablet pen) or a mouse draws in drawing mode. Finger touches pan and zoom the canvas instead, and a resting palm never leaves marks. Turn off to draw with your finger.")
+			.addToggle((toggle) => toggle
+				.setValue(this.plugin.settings.stylusOnlyDrawing)
+				.onChange(async (value) => {
+					this.plugin.settings.stylusOnlyDrawing = value;
+					this.plugin.refreshActiveLayerSettings();
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
+			.setName("Eraser size")
+			.setDesc("Screen-pixel diameter of the eraser. Any stroke the eraser touches is removed.")
+			.addSlider((slider) => slider
+				.setLimits(ERASER_SIZE_MIN, ERASER_SIZE_MAX, ERASER_SIZE_STEP)
+				.setValue(normalizeEraserSize(this.plugin.settings.eraserSize))
+				.setDynamicTooltip()
+				.onChange(async (value) => {
+					this.plugin.settings.eraserSize = normalizeEraserSize(value);
+					this.plugin.refreshActiveLayerSettings();
+					await this.plugin.saveSettings();
 				}));
 
 		new Setting(containerEl)

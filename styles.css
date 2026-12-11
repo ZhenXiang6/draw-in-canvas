@@ -8,6 +8,10 @@
 	background: transparent;
 }
 
+.draw-in-canvas-capture-layer.is-eraser {
+	cursor: cell;
+}
+
 .draw-in-canvas-capture-layer.is-pen-cursor-active {
 	cursor: none;
 }
@@ -65,6 +69,16 @@
 
 .draw-in-canvas-pen-cursor.is-visible {
 	opacity: 1;
+}
+
+.draw-in-canvas-pen-cursor.is-eraser {
+	border-style: dashed;
+	background: rgb(127 127 127 / 0.12);
+}
+
+.draw-in-canvas-pen-cursor.is-eraser::before,
+.draw-in-canvas-pen-cursor.is-eraser::after {
+	display: none;
 }
 
 body.draw-in-canvas-color-palette-open .tooltip {

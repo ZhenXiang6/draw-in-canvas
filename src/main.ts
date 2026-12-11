@@ -34,6 +34,14 @@ export default class DrawInCanvasPlugin extends Plugin {
 		});
 
 		this.addCommand({
+			id: "toggle-eraser",
+			name: "Toggle eraser on active canvas",
+			callback: () => {
+				void this.toggleEraser();
+			},
+		});
+
+		this.addCommand({
 			id: "undo-last-stroke",
 			name: "Undo last canvas drawing stroke",
 			callback: () => {
@@ -86,6 +94,17 @@ export default class DrawInCanvasPlugin extends Plugin {
 		}
 
 		this.toggleLayerDrawingMode(layer);
+	}
+
+	async toggleEraser(): Promise<void> {
+		const layer = await this.ensureActiveCanvasLayer();
+
+		if (!layer) {
+			new Notice("Open a canvas file before using the eraser.");
+			return;
+		}
+
+		layer.toggleEraser();
 	}
 
 	async disableDrawingMode(_showNotice: boolean): Promise<void> {

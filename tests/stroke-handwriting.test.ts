@@ -22,6 +22,8 @@ const SETTINGS: DrawInCanvasSettings = {
 	strokeTaperEnd: 14,
 	usePenCursorFallback: false,
 	allowTinyCanvasElements: false,
+	stylusOnlyDrawing: true,
+	eraserSize: 20,
 };
 
 void test("captures current handwriting settings for a new stroke", () => {

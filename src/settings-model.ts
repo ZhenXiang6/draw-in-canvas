@@ -10,6 +10,10 @@ export const STROKE_OPACITY_MIN = 1;
 export const STROKE_OPACITY_MAX = 100;
 export const STROKE_OPACITY_STEP = 1;
 export const DEFAULT_STROKE_OPACITY = 100;
+export const ERASER_SIZE_MIN = 4;
+export const ERASER_SIZE_MAX = 96;
+export const ERASER_SIZE_STEP = 1;
+export const DEFAULT_ERASER_SIZE = 20;
 export const FREEHAND_THINNING_MIN = -0.99;
 export const FREEHAND_THINNING_MAX = 0.99;
 export const FREEHAND_THINNING_STEP = 0.01;
@@ -81,6 +85,8 @@ export interface DrawInCanvasSettings {
 	beautifulStrokes: boolean;
 	usePenCursorFallback: boolean;
 	allowTinyCanvasElements: boolean;
+	stylusOnlyDrawing: boolean;
+	eraserSize: number;
 	strokeThinning: number;
 	strokeStreamline: number;
 	strokeSmoothing: number;
@@ -96,6 +102,8 @@ export const DEFAULT_SETTINGS: DrawInCanvasSettings = {
 	beautifulStrokes: false,
 	usePenCursorFallback: true,
 	allowTinyCanvasElements: false,
+	stylusOnlyDrawing: true,
+	eraserSize: DEFAULT_ERASER_SIZE,
 	strokeThinning: DEFAULT_FREEHAND_THINNING,
 	strokeStreamline: DEFAULT_FREEHAND_STREAMLINE,
 	strokeSmoothing: DEFAULT_FREEHAND_SMOOTHING,
@@ -136,6 +144,17 @@ export function normalizeStrokeOpacity(value: unknown): number {
 	return Math.min(STROKE_OPACITY_MAX, Math.max(STROKE_OPACITY_MIN, steppedValue));
 }
 
+export function normalizeEraserSize(value: unknown): number {
+	const numericValue = typeof value === "number" ? value : Number(value);
+
+	if (!Number.isFinite(numericValue)) {
+		return DEFAULT_ERASER_SIZE;
+	}
+
+	const steppedValue = Math.round(numericValue / ERASER_SIZE_STEP) * ERASER_SIZE_STEP;
+	return Math.min(ERASER_SIZE_MAX, Math.max(ERASER_SIZE_MIN, steppedValue));
+}
+
 export function normalizeFreehandSliderValue(setting: FreehandSliderSetting, value: unknown): number {
 	const slider = FREEHAND_SLIDER_SETTINGS[setting];
 	const numericValue = typeof value === "number" ? value : Number(value);
@@ -164,6 +183,8 @@ export function normalizeDrawInCanvasSettings(
 		beautifulStrokes: savedSettings.beautifulStrokes === true,
 		usePenCursorFallback: savedSettings.usePenCursorFallback !== false,
 		allowTinyCanvasElements: savedSettings.allowTinyCanvasElements === true,
+		stylusOnlyDrawing: savedSettings.stylusOnlyDrawing !== false,
+		eraserSize: normalizeEraserSize(savedSettings.eraserSize),
 		strokeThinning: normalizeFreehandSliderValue("strokeThinning", savedSettings.strokeThinning),
 		strokeStreamline: normalizeFreehandSliderValue("strokeStreamline", savedSettings.strokeStreamline),
 		strokeSmoothing: normalizeFreehandSliderValue("strokeSmoothing", savedSettings.strokeSmoothing),
