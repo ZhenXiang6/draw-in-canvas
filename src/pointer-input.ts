@@ -39,6 +39,24 @@ export function resolveDrawingTool(activeTool: DrawingTool, event: PointerInputL
 	return isStylusEraserPointer(event) ? "eraser" : activeTool;
 }
 
+/** Pressure follows changes over about this many stroke widths of travel. */
+export const PRESSURE_SMOOTHING_STROKE_WIDTHS = 2;
+
+/**
+ * Distance-weighted moving average for stylus pressure. Raw Apple Pencil pressure jitters from
+ * sample to sample; with pressure-driven width that jitter turns into ragged stroke edges.
+ * Weighting by travelled distance (not sample count) makes it independent of the sampling rate,
+ * while deliberate pressure changes over a few stroke widths still come through.
+ */
+export function smoothStrokePressure(previous: number, next: number, distance: number, smoothingLength: number): number {
+	if (!Number.isFinite(previous) || !Number.isFinite(smoothingLength) || smoothingLength <= 0 || !Number.isFinite(distance)) {
+		return next;
+	}
+
+	const alpha = 1 - Math.exp(-Math.max(0, distance) / smoothingLength);
+	return previous + (next - previous) * alpha;
+}
+
 /**
  * Points from `from` (exclusive) to `to` (inclusive), spaced at most `step` apart,
  * so a fast eraser swipe cannot skip over thin strokes between pointer samples.

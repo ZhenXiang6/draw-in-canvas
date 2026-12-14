@@ -121,10 +121,12 @@ import {
 } from "./stroke-width.ts";
 import {
 	type DrawingTool,
+	PRESSURE_SMOOTHING_STROKE_WIDTHS,
 	canPointerDraw,
 	isDrawingPointerDown,
 	resolveDrawingTool,
 	samplePointsAlongSegment,
+	smoothStrokePressure,
 } from "./pointer-input";
 
 interface EraseState {
@@ -5424,9 +5426,21 @@ private hasPendingRasterTileWork(): boolean {
 		const appendPointerEventPoint = (pointerEvent: PointerEvent): void => {
 			const point = toCanvasPoint(pointerEvent);
 			const previousPoint = activeStroke.points[activeStroke.points.length - 1];
+			const distance = previousPoint ? distanceBetween(previousPoint, point) : 0;
 
-			if (!previousPoint || distanceBetween(previousPoint, point) < minimumPointDistance) {
+			if (!previousPoint || distance < minimumPointDistance) {
 				return;
+			}
+
+			if (point.pressure !== undefined && previousPoint.pressure !== undefined) {
+				// A lifting pen reports pressure 0 on pointerup; keep the last pressure instead of pinching the stroke end.
+				const rawPressure = event.type === "pointerup" && point.pressure === 0 ? previousPoint.pressure : point.pressure;
+				point.pressure = normalizeStrokePressure(smoothStrokePressure(
+					previousPoint.pressure,
+					rawPressure,
+					distance,
+					activeStroke.width * PRESSURE_SMOOTHING_STROKE_WIDTHS,
+				)) ?? rawPressure;
 			}
 
 			activeStroke.points.push(point);

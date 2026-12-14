@@ -6,6 +6,7 @@ import {
 	isStylusEraserPointer,
 	resolveDrawingTool,
 	samplePointsAlongSegment,
+	smoothStrokePressure,
 } from "../src/pointer-input.ts";
 
 const pen = {pointerType: "pen", button: 0, buttons: 1};
@@ -54,4 +55,21 @@ void test("samples a fast eraser swipe so no gap exceeds the step", () => {
 void test("short or degenerate segments return just the end point", () => {
 	assert.deepEqual(samplePointsAlongSegment({x: 0, y: 0}, {x: 1, y: 1}, 5), [{x: 1, y: 1}]);
 	assert.deepEqual(samplePointsAlongSegment({x: 0, y: 0}, {x: 9, y: 0}, 0), [{x: 9, y: 0}]);
+});
+
+void test("pressure smoothing averages sample jitter but follows sustained changes", () => {
+	// Jitter between closely spaced samples is mostly absorbed.
+	const jittered = smoothStrokePressure(0.4, 0.5, 1, 8);
+	assert.ok(jittered > 0.4 && jittered < 0.42);
+
+	// A sustained change over several smoothing lengths is followed almost fully.
+	let pressure = 0.2;
+	for (let index = 0; index < 40; index++) {
+		pressure = smoothStrokePressure(pressure, 0.8, 1, 8);
+	}
+	assert.ok(pressure > 0.78);
+
+	// Degenerate inputs leave the raw value untouched.
+	assert.equal(smoothStrokePressure(0.4, 0.6, 1, 0), 0.6);
+	assert.equal(smoothStrokePressure(Number.NaN, 0.6, 1, 8), 0.6);
 });

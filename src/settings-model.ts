@@ -113,8 +113,8 @@ export const PEN_STYLE_PRESETS: Readonly<Record<PenStylePresetName, Readonly<Pen
 	fountain: {
 		beautifulStrokes: true,
 		strokeThinning: 0.6,
-		strokeStreamline: 0.32,
-		strokeSmoothing: 0.62,
+		strokeStreamline: 0.38,
+		strokeSmoothing: 0.7,
 		strokeTaperStart: 4,
 		strokeTaperEnd: 14,
 	},
