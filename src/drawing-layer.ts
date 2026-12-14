@@ -529,6 +529,7 @@ export class DrawingLayer {
 	private toolbarButtonEl: HTMLElement | null = null;
 	private selectButtonEl: HTMLElement | null = null;
 	private eraserButtonEl: HTMLElement | null = null;
+	private quickColorsEl: HTMLElement | null = null;
 	private activeTool: DrawingTool = "pen";
 	private eraseState: EraseState | null = null;
 	private toolbarControlsEl: HTMLElement | null = null;
@@ -735,6 +736,12 @@ export class DrawingLayer {
 		}
 
 		this.setActiveTool("eraser");
+		this.enableDrawingMode();
+	}
+
+	/** Switches to the given tool, turning drawing mode on if needed. */
+	selectTool(tool: DrawingTool): void {
+		this.setActiveTool(tool);
 		this.enableDrawingMode();
 	}
 
@@ -1102,6 +1109,7 @@ export class DrawingLayer {
 		controlsEl.append(
 			this.createBrushSizeSliderControlEl(),
 			colorButtonEl,
+			this.createQuickColorsEl(),
 			settingsButtonEl,
 			this.createBrushOpacitySliderControlEl(),
 		);
@@ -1124,7 +1132,81 @@ export class DrawingLayer {
 		this.brushControlsEl = null;
 		this.brushColorButtonEl = null;
 		this.brushSettingsButtonEl = null;
+		this.quickColorsEl = null;
 	}
+
+	/** One-tap pen colors; picking one also switches from the eraser back to the pen. */
+	private createQuickColorsEl(): HTMLElement {
+		const groupEl = activeDocument.createElement("div");
+		groupEl.classList.add("draw-in-canvas-quick-colors");
+		groupEl.setAttribute("role", "group");
+		groupEl.setAttribute("aria-label", "Quick pen colors");
+		this.quickColorsEl = groupEl;
+
+		this.brushControlsDisposers.push(
+			this.addListener(groupEl, "pointerdown", this.handleBrushButtonPointerDown),
+			this.addListener(groupEl, "click", this.handleQuickColorClick),
+		);
+
+		return groupEl;
+	}
+
+	private syncQuickColors(mode: StrokeControlsMode): void {
+		const groupEl = this.quickColorsEl;
+
+		if (!groupEl) {
+			return;
+		}
+
+		// Swatches set the brush color; while editing a selection the full palette is used instead.
+		const isVisible = mode === "brush";
+		groupEl.classList.toggle("is-hidden", !isVisible);
+		this.brushControlsEl?.classList.toggle("has-quick-colors", isVisible);
+
+		const colors = this.settings.quickColors;
+		const colorsKey = colors.join(",");
+
+		if (groupEl.dataset.colorsKey !== colorsKey) {
+			groupEl.replaceChildren();
+
+			for (const color of colors) {
+				const swatchEl = activeDocument.createElement("button");
+				swatchEl.type = "button";
+				swatchEl.classList.add("draw-in-canvas-quick-color");
+				swatchEl.dataset.color = color;
+				swatchEl.setAttribute("aria-label", `Pen color ${color}`);
+				swatchEl.setCssProps({"--draw-in-canvas-swatch-color": color});
+				groupEl.appendChild(swatchEl);
+			}
+
+			groupEl.dataset.colorsKey = colorsKey;
+		}
+
+		for (const swatchEl of Array.from(groupEl.children)) {
+			if (swatchEl.instanceOf(HTMLElement)) {
+				const isActive = colorsMatch(swatchEl.dataset.color ?? "", this.settings.strokeColor);
+				swatchEl.classList.toggle("is-active", isActive);
+				swatchEl.setAttribute("aria-pressed", isActive.toString());
+			}
+		}
+	}
+
+	private readonly handleQuickColorClick = (event: MouseEvent): void => {
+		const swatchEl = event.target instanceof Element ? event.target.closest<HTMLElement>(".draw-in-canvas-quick-color") : null;
+		const color = swatchEl?.dataset.color;
+
+		if (!color) {
+			return;
+		}
+
+		event.preventDefault();
+		event.stopPropagation();
+		this.closeBrushPopovers();
+		this.setActiveTool("pen");
+		this.setStrokeColor(color);
+		this.recordColorHistory(color);
+		this.syncBrushControls();
+	};
 
 	private createBrushSizeSliderControlEl(): HTMLElement {
 		const sliderEl = createBrushSliderControlEl(
@@ -1233,6 +1315,7 @@ export class DrawingLayer {
 			formatStrokeOpacity,
 			getStrokeOpacitySliderLabel(mode),
 		);
+		this.syncQuickColors(mode);
 	}
 
 	private syncBrushSlider(

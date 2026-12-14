@@ -24,6 +24,8 @@ const SETTINGS: DrawInCanvasSettings = {
 	allowTinyCanvasElements: false,
 	stylusOnlyDrawing: true,
 	eraserSize: 20,
+	quickColors: ["#000000"],
+	penStyle: "custom",
 };
 
 void test("captures current handwriting settings for a new stroke", () => {

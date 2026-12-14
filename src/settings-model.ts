@@ -14,6 +14,8 @@ export const ERASER_SIZE_MIN = 4;
 export const ERASER_SIZE_MAX = 96;
 export const ERASER_SIZE_STEP = 1;
 export const DEFAULT_ERASER_SIZE = 20;
+export const QUICK_COLORS_LIMIT = 8;
+export const DEFAULT_QUICK_COLORS: readonly string[] = ["#1e1e1e", "#e03131", "#1971c2", "#2f9e44", "#f08c00", "#ffffff"];
 export const FREEHAND_THINNING_MIN = -0.99;
 export const FREEHAND_THINNING_MAX = 0.99;
 export const FREEHAND_THINNING_STEP = 0.01;
@@ -87,6 +89,8 @@ export interface DrawInCanvasSettings {
 	allowTinyCanvasElements: boolean;
 	stylusOnlyDrawing: boolean;
 	eraserSize: number;
+	quickColors: string[];
+	penStyle: PenStyle;
 	strokeThinning: number;
 	strokeStreamline: number;
 	strokeSmoothing: number;
@@ -94,22 +98,76 @@ export interface DrawInCanvasSettings {
 	strokeTaperEnd: number;
 }
 
+/** "custom" means the handwriting values were tuned by hand and no preset is enforced. */
+export type PenStyle = "fountain" | "ballpoint" | "custom";
+export type PenStylePresetName = Exclude<PenStyle, "custom">;
+export type PenStylePreset = Pick<DrawInCanvasSettings,
+	"beautifulStrokes" | "strokeThinning" | "strokeStreamline" | "strokeSmoothing" | "strokeTaperStart" | "strokeTaperEnd">;
+
+/**
+ * Fountain pen: strongly pressure-driven width (thin when light, full when pressed), low streamline
+ * so the ink keeps up with the Pencil, soft tapered ends. Ballpoint: nearly even width, no taper.
+ * Taper values are screen pixels.
+ */
+export const PEN_STYLE_PRESETS: Readonly<Record<PenStylePresetName, Readonly<PenStylePreset>>> = {
+	fountain: {
+		beautifulStrokes: true,
+		strokeThinning: 0.6,
+		strokeStreamline: 0.32,
+		strokeSmoothing: 0.62,
+		strokeTaperStart: 4,
+		strokeTaperEnd: 14,
+	},
+	ballpoint: {
+		beautifulStrokes: true,
+		strokeThinning: 0.15,
+		strokeStreamline: 0.32,
+		strokeSmoothing: 0.55,
+		strokeTaperStart: 0,
+		strokeTaperEnd: 0,
+	},
+};
+
+export const DEFAULT_PEN_STYLE: PenStylePresetName = "fountain";
+
 export const DEFAULT_SETTINGS: DrawInCanvasSettings = {
 	strokeColor: "#ff5a5f",
 	strokeWidth: DEFAULT_STROKE_WIDTH,
 	strokeHardness: DEFAULT_STROKE_HARDNESS,
 	strokeOpacity: DEFAULT_STROKE_OPACITY,
-	beautifulStrokes: false,
 	usePenCursorFallback: true,
 	allowTinyCanvasElements: false,
 	stylusOnlyDrawing: true,
 	eraserSize: DEFAULT_ERASER_SIZE,
-	strokeThinning: DEFAULT_FREEHAND_THINNING,
-	strokeStreamline: DEFAULT_FREEHAND_STREAMLINE,
-	strokeSmoothing: DEFAULT_FREEHAND_SMOOTHING,
-	strokeTaperStart: DEFAULT_FREEHAND_TAPER_START,
-	strokeTaperEnd: DEFAULT_FREEHAND_TAPER_END,
+	quickColors: [...DEFAULT_QUICK_COLORS],
+	penStyle: DEFAULT_PEN_STYLE,
+	// Handwriting values (beautifulStrokes, thinning, streamline, smoothing, tapers) come from the default pen.
+	...PEN_STYLE_PRESETS[DEFAULT_PEN_STYLE],
 };
+
+export function isPenStylePresetName(value: unknown): value is PenStylePresetName {
+	return value === "fountain" || value === "ballpoint";
+}
+
+/** Returns settings with the preset's handwriting values applied. */
+export function applyPenStyle<T extends DrawInCanvasSettings>(settings: T, style: PenStyle): T {
+	return isPenStylePresetName(style)
+		? {...settings, ...PEN_STYLE_PRESETS[style], penStyle: style}
+		: {...settings, penStyle: "custom"};
+}
+
+/** Which preset the current handwriting values match, or "custom". */
+export function detectPenStyle(settings: PenStylePreset): PenStyle {
+	for (const name of ["fountain", "ballpoint"] as const) {
+		const preset = PEN_STYLE_PRESETS[name];
+
+		if ((Object.keys(preset) as Array<keyof PenStylePreset>).every((key) => settings[key] === preset[key])) {
+			return name;
+		}
+	}
+
+	return "custom";
+}
 
 export function normalizeStrokeWidth(value: unknown): number {
 	const numericValue = typeof value === "number" ? value : Number(value);
@@ -155,6 +213,31 @@ export function normalizeEraserSize(value: unknown): number {
 	return Math.min(ERASER_SIZE_MAX, Math.max(ERASER_SIZE_MIN, steppedValue));
 }
 
+/**
+ * Quick pen colors: an array or a comma/space separated string of hex colors (#rgb or #rrggbb).
+ * Invalid entries are dropped; an empty result falls back to the defaults.
+ */
+export function normalizeQuickColors(value: unknown): string[] {
+	const entries = typeof value === "string"
+		? value.split(/[\s,]+/)
+		: Array.isArray(value) ? value : [];
+	const colors: string[] = [];
+
+	for (const entry of entries) {
+		if (typeof entry !== "string") {
+			continue;
+		}
+
+		const color = entry.trim().toLowerCase();
+
+		if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(color) && !colors.includes(color)) {
+			colors.push(color);
+		}
+	}
+
+	return colors.length > 0 ? colors.slice(0, QUICK_COLORS_LIMIT) : [...DEFAULT_QUICK_COLORS];
+}
+
 export function normalizeFreehandSliderValue(setting: FreehandSliderSetting, value: unknown): number {
 	const slider = FREEHAND_SLIDER_SETTINGS[setting];
 	const numericValue = typeof value === "number" ? value : Number(value);
@@ -172,8 +255,7 @@ export function normalizeDrawInCanvasSettings(
 	settings: Partial<DrawInCanvasSettings> | null | undefined,
 ): DrawInCanvasSettings {
 	const savedSettings = settings ?? {};
-
-	return {
+	const normalized: DrawInCanvasSettings = {
 		...DEFAULT_SETTINGS,
 		...savedSettings,
 		strokeColor: savedSettings.strokeColor?.trim() || DEFAULT_SETTINGS.strokeColor,
@@ -185,12 +267,22 @@ export function normalizeDrawInCanvasSettings(
 		allowTinyCanvasElements: savedSettings.allowTinyCanvasElements === true,
 		stylusOnlyDrawing: savedSettings.stylusOnlyDrawing !== false,
 		eraserSize: normalizeEraserSize(savedSettings.eraserSize),
+		quickColors: normalizeQuickColors(savedSettings.quickColors),
 		strokeThinning: normalizeFreehandSliderValue("strokeThinning", savedSettings.strokeThinning),
 		strokeStreamline: normalizeFreehandSliderValue("strokeStreamline", savedSettings.strokeStreamline),
 		strokeSmoothing: normalizeFreehandSliderValue("strokeSmoothing", savedSettings.strokeSmoothing),
 		strokeTaperStart: normalizeFreehandSliderValue("strokeTaperStart", savedSettings.strokeTaperStart),
 		strokeTaperEnd: normalizeFreehandSliderValue("strokeTaperEnd", savedSettings.strokeTaperEnd),
+		penStyle: "custom",
 	};
+
+	// Settings saved before pen styles existed have no penStyle: they move to the default pen once.
+	// A preset name keeps its values authoritative, so preset tuning updates reach existing installs.
+	if (savedSettings.penStyle === "custom") {
+		return normalized;
+	}
+
+	return applyPenStyle(normalized, isPenStylePresetName(savedSettings.penStyle) ? savedSettings.penStyle : DEFAULT_PEN_STYLE);
 }
 
 function roundSliderValue(value: number, step: number): number {

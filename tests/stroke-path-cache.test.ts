@@ -24,6 +24,8 @@ const SETTINGS: DrawInCanvasSettings = {
 	allowTinyCanvasElements: false,
 	stylusOnlyDrawing: true,
 	eraserSize: 20,
+	quickColors: ["#000000"],
+	penStyle: "custom",
 };
 
 const HANDWRITING = {

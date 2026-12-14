@@ -1,6 +1,7 @@
 import {App, PluginSettingTab, Setting} from "obsidian";
 import type DrawInCanvasPlugin from "./main";
 import {
+	DEFAULT_QUICK_COLORS,
 	DEFAULT_SETTINGS,
 	ERASER_SIZE_MAX,
 	ERASER_SIZE_MIN,
@@ -15,6 +16,7 @@ import {
 	STROKE_WIDTH_MIN,
 	STROKE_WIDTH_STEP,
 	normalizeEraserSize,
+	normalizeQuickColors,
 	normalizeStrokeHardness,
 	normalizeStrokeOpacity,
 	normalizeStrokeWidth,
@@ -85,12 +87,38 @@ export class DrawInCanvasSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl)
+			.setName("Pen style")
+			.setDesc("Fountain pen (鋼筆): line width follows pencil pressure, with soft tapered ends. Ballpoint (原子筆): even width. Changing the handwriting sliders by hand switches this to custom. Applies to new strokes.")
+			.addDropdown((dropdown) => dropdown
+				.addOption("fountain", "Fountain pen (鋼筆)")
+				.addOption("ballpoint", "Ballpoint (原子筆)")
+				.addOption("custom", "Custom (自訂)")
+				.setValue(this.plugin.settings.penStyle)
+				.onChange((value) => {
+					this.plugin.setPenStyle(value === "fountain" || value === "ballpoint" ? value : "custom");
+					this.display();
+				}));
+
+		new Setting(containerEl)
 			.setName("Handwritten strokes")
 			.setDesc("Smooth strokes with subtle tapered starts and ends. Pen strokes use real stylus pressure when available.")
 			.addToggle((toggle) => toggle
 				.setValue(this.plugin.settings.beautifulStrokes)
 				.onChange((value) => {
 					this.plugin.setBeautifulStrokes(value);
+					this.display();
+				}));
+
+		new Setting(containerEl)
+			.setName("Quick colors")
+			.setDesc("One-tap pen colors shown in the drawing toolbar. Hex colors separated by commas, up to 8.")
+			.addText((text) => text
+				.setPlaceholder(DEFAULT_QUICK_COLORS.join(", "))
+				.setValue(this.plugin.settings.quickColors.join(", "))
+				.onChange(async (value) => {
+					this.plugin.settings.quickColors = normalizeQuickColors(value);
+					this.plugin.refreshActiveLayerSettings();
+					await this.plugin.saveSettings();
 				}));
 
 		new Setting(containerEl)

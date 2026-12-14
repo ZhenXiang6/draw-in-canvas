@@ -6,6 +6,9 @@ import {
 	DrawInCanvasSettingTab,
 	DrawInCanvasSettings,
 	FreehandSliderSetting,
+	PenStyle,
+	applyPenStyle,
+	detectPenStyle,
 	normalizeDrawInCanvasSettings,
 	normalizeFreehandSliderValue,
 	normalizeStrokeHardness,
@@ -63,6 +66,10 @@ export default class DrawInCanvasPlugin extends Plugin {
 			callback: () => {
 				void this.clearActiveCanvasDrawings();
 			},
+		});
+
+		this.registerObsidianProtocolHandler("draw-in-canvas", (params) => {
+			void this.handleToolUri(params.tool);
 		});
 
 		this.addSettingTab(new DrawInCanvasSettingTab(this.app, this));
@@ -208,14 +215,39 @@ export default class DrawInCanvasPlugin extends Plugin {
 
 	setFreehandSliderValue(setting: FreehandSliderSetting, value: number): void {
 		this.settings[setting] = normalizeFreehandSliderValue(setting, value);
+		this.settings.penStyle = detectPenStyle(this.settings);
 		this.refreshActiveLayerSettings();
 		void this.saveSettings();
 	}
 
 	setBeautifulStrokes(enabled: boolean): void {
 		this.settings.beautifulStrokes = enabled;
+		this.settings.penStyle = detectPenStyle(this.settings);
 		this.refreshActiveLayerSettings();
 		void this.saveSettings();
+	}
+
+	setPenStyle(style: PenStyle): void {
+		this.settings = applyPenStyle(this.settings, style);
+		this.refreshActiveLayerSettings();
+		void this.saveSettings();
+	}
+
+	/** obsidian://draw-in-canvas?tool=toggle|pen|eraser — lets an iPadOS Shortcut (e.g. Apple Pencil Pro squeeze) switch tools. */
+	private async handleToolUri(tool: string | undefined): Promise<void> {
+		const layer = await this.ensureActiveCanvasLayer();
+
+		if (!layer) {
+			new Notice("Open a canvas file before switching drawing tools.");
+			return;
+		}
+
+		if (tool === "pen" || tool === "eraser") {
+			layer.selectTool(tool);
+			return;
+		}
+
+		layer.toggleEraser();
 	}
 
 	setPenCursorFallback(enabled: boolean): void {
